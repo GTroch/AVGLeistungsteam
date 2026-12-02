@@ -13104,7 +13104,7 @@ const SAFETY_TIPS = [
 /* ================= Logo, Manifest & Installation ================= */
 const LOGO = window.AVG_LOGO || 'img/logo.png';
 const IS_WEB = /^https?:$/.test(location.protocol);
-const APP_VERSION = '1.9';
+const APP_VERSION = '2.0';
 let run = null, runInt = null, wakeLock = null;   // Timer-Zustand (Paket 4)
 const KA = { lock: null, dimT: null, dimmed: false };   // Bildschirm anlassen / abdunkeln
 let updateInfo = null;   // { version }, wenn auf der Webseite eine neuere Version liegt
@@ -13247,15 +13247,18 @@ function go(h) { if (location.hash === h) route(); else location.hash = h; }
 const ROUTES = {
   home: viewHome, plans: viewPlans, plan: viewPlan, edit: viewEdit, templates: viewTemplates,
   lib: viewLib, ex: viewEx, log: viewLog, tests: viewTests, more: viewMore,
-  scan: viewScan, share: viewShare, workout: viewWorkout, onboard: viewOnboard, safety: viewSafety, profile: viewProfile, beschwerden: viewComplaints, wettkaempfe: viewEvents, arten: viewTypes, bericht: viewReport, kader: viewKader, athlet: viewAthlete, ziele: viewGoals, timer: viewTimer
+  scan: viewScan, share: viewShare, workout: viewWorkout, onboard: viewOnboard, safety: viewSafety, profile: viewProfile, beschwerden: viewComplaints, wettkaempfe: viewEvents, arten: viewTypes, bericht: viewReport, kader: viewKader, athlet: viewAthlete, ziele: viewGoals, timer: viewTimer, archiv: viewArchiv
 };
 let pendingImport = null;
+let pendingArchiv = null;
+const ARCH = {};   // code -> { items:[{group,file,plans,xs}], bad:[], ts }
 function route() {
   closeModal(); stopShareCycle(); if (!/^#timer/.test(location.hash)) stopTimerRun();
   const h = location.hash || '#home';
   if (h.startsWith('#import=')) { const code = decodeURIComponent(h.slice(8)); history.replaceState(null, '', '#home'); route(); if (S.profile.onboarded) handleCode(code); else pendingImport = code; return; }
   const m = /^#([a-z]+)(?:-(.*))?$/.exec(h) || [];
   const name = m[1] || 'home', arg = m[2] ? m[2].replace(/-/g, '_') : undefined;
+  if (!S.profile.onboarded && name === 'archiv' && arg) pendingArchiv = arg;
   if (!S.profile.onboarded && name !== 'onboard' && name !== 'safety') { location.replace('#onboard'); return; }
   const fn = ROUTES[name] || viewHome;
   document.body.classList.toggle('workout', name === 'workout' || name === 'onboard');
@@ -13264,7 +13267,7 @@ function route() {
   fn(arg);
   window.scrollTo(0, 0);
 }
-function tabOf(n) { return { plan: 'plans', edit: 'plans', templates: 'plans', share: 'plans', ex: 'lib', tests: 'more', safety: 'more', profile: 'more', beschwerden: 'log', wettkaempfe: 'log', arten: 'log', bericht: 'log', kader: 'more', athlet: 'more', ziele: 'home', timer: 'plans' }[n] || n; }
+function tabOf(n) { return { plan: 'plans', edit: 'plans', templates: 'plans', share: 'plans', ex: 'lib', tests: 'more', safety: 'more', profile: 'more', beschwerden: 'log', wettkaempfe: 'log', arten: 'log', bericht: 'log', kader: 'more', athlet: 'more', ziele: 'home', timer: 'plans', archiv: 'plans' }[n] || n; }
 window.addEventListener('hashchange', route);
 
 function V(html) { $('#view').innerHTML = html; return $('#view'); }
@@ -13305,6 +13308,7 @@ function viewOnboard() {
     }
     save(); go('#home');
     if (pendingImport) { const c = pendingImport; pendingImport = null; setTimeout(() => handleCode(c), 50); }
+    if (pendingArchiv) { const c = pendingArchiv; pendingArchiv = null; setTimeout(() => go('#archiv-' + c), 50); }
   };
 }
 
@@ -13519,7 +13523,7 @@ function viewPlans() {
   setTitle('Trainingspläne', false);
   const act = S.activePlan && S.activePlan.id;
   V(`
-    <div class="btns"><a class="btn btn-dark" href="#edit-new">＋ Neuer Plan</a><a class="btn" href="#templates">Vorlagen</a><a class="btn" href="#scan">▣ Scannen</a><button class="btn" id="pfImp">📄 Datei</button></div>
+    <div class="btns"><a class="btn btn-dark" href="#edit-new">＋ Neuer Plan</a><a class="btn" href="#templates">Vorlagen</a><a class="btn" href="#scan">▣ Scannen</a><button class="btn" id="pfImp">📄 Datei</button><a class="btn" href="#archiv">🔐 Planarchiv</a></div>
     ${S.plans.length ? S.plans.map(p => `<a class="item" href="#plan-${p.id}">
         <div class="grow"><div class="t">${esc(p.name)} ${p.id === act ? '<span class="badge accent">aktiv</span>' : ''}</div>
         <div class="s">${p.days.length} ${p.days.length === 1 ? 'Einheit' : 'Einheiten'}${p.weeks ? ' · ' + p.weeks + ' Wochen' : ''} · ${p.src ? esc(p.src) : 'eigener Plan'}</div></div>
@@ -15021,6 +15025,101 @@ function showWebTemplates() {
       <button class="btn btn-sm btn-dark" data-wt="${k}">＋ Hinzufügen</button></div>`).join('');
     $$('[data-wt]', box).forEach(b => b.onclick = () => showPlanImport({ plans: [clone(w.plans[+b.dataset.wt])], xs: w.xs }, 'Vorlage der Lehrkraft'));
   });
+}
+
+/* ================= Planarchiv der Lehrkraft (v2.0) =================
+   Ordner "plaene-<code>" neben index.html, darin beliebig viele Plan-Dateien (.json), auch in Unterordnern.
+   Die Liste der Dateien kommt aus plaene-<code>/index.json (erzeugt der GitHub-Workflow beim Veröffentlichen);
+   fehlt sie, fragt die App die GitHub-API. Wer den Code kennt, kann den Ordner in der App öffnen. */
+function archCode(s) {
+  const map = { 'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'ß': 'ss' };
+  return String(s || '').toLowerCase().split('').map(c => map[c] || c).join('').replace(/[^a-z0-9]/g, '').slice(0, 40);
+}
+function archBase() { return pageUrl().replace(/[^/]*$/, ''); }
+function ghRepo() {
+  const m = /^([^.]+)\.github\.io$/i.exec(location.hostname); if (!m) return null;
+  const r = location.pathname.split('/').filter(Boolean)[0];
+  return { o: m[1], r: r && !/\.html?$/i.test(r) ? r : m[1] + '.github.io' };
+}
+async function archList(code) {   // -> { dir, files:[relativer Pfad] } oder null
+  const dir = 'plaene-' + code;
+  try {
+    const r = await fetch(archBase() + dir + '/index.json?t=' + Date.now(), { cache: 'no-cache' });
+    if (r.ok) { const j = await r.json(); if (Array.isArray(j.files)) return { dir, files: j.files.filter(f => typeof f === 'string' && /\.json$/i.test(f)) }; }
+  } catch (e) { }
+  const g = ghRepo(); if (!g || !navigator.onLine) return null;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${g.o}/${g.r}/git/trees/HEAD?recursive=1`); if (!r.ok) return null;
+    const j = await r.json(); let real = null;
+    const files = (j.tree || []).filter(t => t.type === 'blob' && t.path.toLowerCase().startsWith(dir + '/') && /\.json$/i.test(t.path) && !/^[^/]+\/index\.json$/i.test(t.path))
+      .map(t => { real = t.path.split('/')[0]; return t.path.slice(dir.length + 1); });
+    return files.length ? { dir: real, files } : null;
+  } catch (e) { return null; }
+}
+async function archLoad(code, force) {
+  if (ARCH[code] && !force) return ARCH[code];
+  const L = await archList(code);
+  if (!L) return (ARCH[code] = { items: [], bad: [], err: true });
+  const enc = p => p.split('/').map(encodeURIComponent).join('/');
+  const res = await Promise.all(L.files.map(async f => {
+    try {
+      const r = await fetch(archBase() + enc(L.dir) + '/' + enc(f) + '?t=' + Date.now(), { cache: 'no-cache' }); if (!r.ok) throw new Error(r.status);
+      const w = fileToPlans(await r.text()); const parts = f.split('/');
+      return { group: parts.slice(0, -1).join(' / '), file: parts[parts.length - 1], plans: w.plans, xs: w.xs };
+    } catch (e) { return { file: f, bad: true }; }
+  }));
+  const items = res.filter(x => !x.bad && x.plans.length).sort((a, b) => (a.group || '').localeCompare(b.group || '', 'de') || a.file.localeCompare(b.file, 'de', { numeric: true }));
+  return (ARCH[code] = { items, bad: res.filter(x => x.bad).map(x => x.file), ts: Date.now() });
+}
+function archPlanCard(code, ii, pi, p) {
+  const have = S.plans.some(x => x.name === p.name);
+  const q = [p.name, p.notes, ...p.days.map(d => d.n)].join(' ').toLowerCase();
+  return `<div class="card arch-p" data-q="${esc(q)}"><div class="row"><div class="grow"><h3>${esc(p.name)}</h3></div>${sportBadge(p.sport)}</div>
+    <p class="tiny">${p.days.map(d => { const mm = dayMeters(d); return esc(d.n) + ' (' + d.i.length + ' Üb.' + (mm ? ', ' + fmtMR(mm) : '') + ')'; }).join(' · ')}</p>
+    ${p.notes ? `<details class="small"><summary class="muted">Hinweise</summary><p class="small muted" style="white-space:pre-line">${esc(p.notes)}</p></details>` : ''}
+    <div class="row">${have ? '<span class="badge ok">✓ schon in deinen Plänen</span>' : ''}<span class="grow"></span>
+      <button class="btn btn-sm ${have ? '' : 'btn-dark'}" data-ap="${code}|${ii}|${pi}">${have ? 'Nochmal hinzufügen' : '＋ Hinzufügen'}</button></div></div>`;
+}
+function viewArchiv(arg) {
+  setTitle('Planarchiv', true);
+  if (!Array.isArray(S.archive)) S.archive = [];
+  if (arg) { const c = archCode(arg); history.replaceState(null, '', '#archiv'); if (c && !S.archive.includes(c)) return archUnlock(c); }
+  const codes = S.archive;
+  const form = `<div class="card"><h3>${codes.length ? 'Weiteren Code eingeben' : '🔐 Code eingeben'}</h3>
+    <p class="small muted">${codes.length ? 'Weitere Archive deiner Lehrkraft freischalten.' : 'Deine Lehrkraft stellt hier Trainingspläne bereit. Gib den Code ein, den du von ihr bekommen hast.'}</p>
+    <div class="row"><input id="acIn" class="grow" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="Code" maxlength="40"><button class="btn btn-dark" id="acGo">Freischalten</button></div></div>`;
+  const v = V(`${!IS_WEB || window.AVG_PREVIEW ? '<div class="card warn small">Das Planarchiv gibt es nur in der App von der Webseite (mit Internet).</div>' : ''}
+    ${codes.length ? `<input id="acQ" type="search" placeholder="🔍 Pläne durchsuchen …" style="margin-top:6px">` : ''}
+    <div id="acBox">${codes.map(c => `<div data-code="${c}"><div class="row" style="margin-top:14px"><h2 class="grow" style="margin:0">🔓 ${esc(c)}</h2>
+      <button class="btn btn-sm" data-ar="${c}" title="Neu laden">⟳</button><button class="btn btn-sm" data-ax="${c}">Entfernen</button></div>
+      <div class="arch-list"><p class="tiny">Pläne werden geladen …</p></div></div>`).join('')}</div>
+    ${form}`);
+  const unlock = () => { const c = archCode($('#acIn', v).value); if (!c) return toast('Bitte einen Code eingeben.'); if (S.archive.includes(c)) return toast('Dieser Code ist schon freigeschaltet.'); archUnlock(c); };
+  $('#acGo', v).onclick = unlock; $('#acIn', v).onkeydown = e => { if (e.key === 'Enter') unlock(); };
+  $$('[data-ax]', v).forEach(b => b.onclick = async () => { if (!await confirmBox('Archiv „' + b.dataset.ax + '“ aus der App entfernen? Bereits hinzugefügte Pläne bleiben erhalten.', 'Entfernen', true)) return; S.archive = S.archive.filter(c => c !== b.dataset.ax); save(); route(); });
+  $$('[data-ar]', v).forEach(b => b.onclick = () => { delete ARCH[b.dataset.ar]; route(); });
+  const q = $('#acQ', v); if (q) q.oninput = () => { const t = q.value.trim().toLowerCase(); $$('.arch-p', v).forEach(el => { el.style.display = !t || el.dataset.q.includes(t) ? '' : 'none'; }); };
+  const token = location.hash;
+  codes.forEach(c => archLoad(c).then(A => {
+    if (location.hash !== token) return; const box = $(`[data-code="${c}"] .arch-list`, v); if (!box) return;
+    if (A.err) { delete ARCH[c]; box.innerHTML = '<p class="small muted">Archiv gerade nicht erreichbar (offline?). Später mit ⟳ neu laden.</p>'; return; }
+    if (!A.items.length) { box.innerHTML = '<p class="small muted">Noch keine Pläne in diesem Archiv.</p>'; return; }
+    let g0 = null;
+    box.innerHTML = `<p class="tiny">${A.items.reduce((a, it) => a + it.plans.length, 0)} Pläne</p>` + A.items.map((it, ii) => {
+      const head = it.group !== g0 ? (g0 = it.group, it.group ? `<h3 style="margin:14px 0 6px">📁 ${esc(it.group)}</h3>` : '') : '';
+      return head + it.plans.map((p, pi) => archPlanCard(c, ii, pi, p)).join('');
+    }).join('') + (A.bad.length ? `<p class="tiny">Nicht lesbar: ${A.bad.map(esc).join(', ')}</p>` : '');
+    $$('[data-ap]', box).forEach(b => b.onclick = () => { const [cc, ii, pi] = b.dataset.ap.split('|'); const it = ARCH[cc].items[+ii];
+      showPlanImport({ plans: [clone(it.plans[+pi])], xs: it.xs }, 'Planarchiv'); });
+  }));
+}
+async function archUnlock(c) {
+  if (!IS_WEB || window.AVG_PREVIEW) { toast('Nur in der App von der Webseite möglich.'); return route(); }
+  if (!navigator.onLine) { toast('Zum Freischalten wird Internet gebraucht.'); return route(); }
+  toast('Code wird geprüft …');
+  delete ARCH[c]; const A = await archLoad(c, true);
+  if (A.err) { delete ARCH[c]; toast('Code nicht gefunden. Bitte genau so eingeben, wie ihn die Lehrkraft angibt.'); return route(); }
+  S.archive = (S.archive || []).filter(x => x !== c).concat(c); save(); toast('Archiv freigeschaltet 🔓'); go('#archiv');
 }
 
 /* ================= Update ================= */
