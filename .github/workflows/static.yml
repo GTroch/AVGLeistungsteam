@@ -31,6 +31,34 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      # AVG-Leistungsteam: Inhaltsverzeichnis (index.json) fuer jeden Ordner "plaene-<code>" erzeugen.
+      # Der Ordnername wird dabei vereinheitlicht (klein, ohne Umlaute und Sonderzeichen), passend zur App.
+      - name: Planarchive vorbereiten
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          def norm(s):
+              s = s.lower()
+              for a, b in (('ä', 'ae'), ('ö', 'oe'), ('ü', 'ue'), ('ß', 'ss')):
+                  s = s.replace(a, b)
+              return re.sub('[^a-z0-9]', '', s)[:40]
+          for d in sorted(os.listdir('.')):
+              if not (os.path.isdir(d) and d.lower().startswith('plaene-')):
+                  continue
+              target = 'plaene-' + norm(d[7:])
+              if target != d and not os.path.exists(target):
+                  os.rename(d, target)
+              files = []
+              for root, dirs, fs in os.walk(target):
+                  dirs[:] = [x for x in dirs if not x.startswith('.')]
+                  for f in fs:
+                      if f.lower().endswith('.json') and not (root == target and f.lower() == 'index.json'):
+                          files.append(os.path.relpath(os.path.join(root, f), target).replace(os.sep, '/'))
+              files.sort()
+              with open(os.path.join(target, 'index.json'), 'w', encoding='utf-8') as fh:
+                  json.dump({'files': files}, fh, ensure_ascii=False)
+              print(target, ':', len(files), 'Plan-Dateien')
+          PY
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact
