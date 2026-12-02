@@ -13104,7 +13104,7 @@ const SAFETY_TIPS = [
 /* ================= Logo, Manifest & Installation ================= */
 const LOGO = window.AVG_LOGO || 'img/logo.png';
 const IS_WEB = /^https?:$/.test(location.protocol);
-const APP_VERSION = '1.8';
+const APP_VERSION = '1.9';
 let run = null, runInt = null, wakeLock = null;   // Timer-Zustand (Paket 4)
 const KA = { lock: null, dimT: null, dimmed: false };   // Bildschirm anlassen / abdunkeln
 let updateInfo = null;   // { version }, wenn auf der Webseite eine neuere Version liegt
@@ -13560,7 +13560,7 @@ function viewPlan(id) {
       <a class="btn" href="#share-${p.id}">▣ Per QR teilen</a><button class="btn" id="pfExp">📄 Als Datei</button>
     </div>
     ${p.days.map((d, di) => `<div class="card day">
-      <div class="day-h"><h3 class="grow">${esc(d.n)}</h3><button class="btn btn-sm" data-timer-start="${di}">⏱ Timer</button><button class="btn btn-sm btn-primary" data-start="${di}">▶ Start</button></div>
+      <div class="day-h"><h3 class="grow">${esc(d.n)}${(mm => mm ? `<span class="badge" style="margin-left:6px;vertical-align:middle">🏊 ${fmtMR(mm)}</span>` : '')(dayMeters(d))}</h3><button class="btn btn-sm" data-timer-start="${di}">⏱ Timer</button><button class="btn btn-sm btn-primary" data-start="${di}">▶ Start</button></div>
       ${d.i.map((it, k) => `<div class="ex-row"><span class="num">${k + 1}</span><div class="grow">
         <a href="#ex-${rid(it.ex)}" style="text-decoration:none"><b>${esc(ex(it.ex).n)}</b></a>
         <div class="small muted">${esc(it.sets)} × ${esc(it.reps)}${it.rest ? ' · Pause ' + esc(it.rest) + ' s' : ''}${it.load ? ' · ' + esc(it.load) : ''}</div>
@@ -13716,7 +13716,7 @@ function viewEx(id) {
     <div class="row wrap" style="margin-top:6px"><span class="badge" style="background:${(CATS[e.cat] || CATS.kraft).color};color:#fff">${esc((CATS[e.cat] || {}).name)}</span>
       ${sp.map(k => `<span class="badge">${SPORTS[k].icon} ${SPORTS[k].name}</span>`).join('')}</div>
     ${e.eq ? `<p class="small muted">Material: ${esc(e.eq)}</p>` : ''}
-    ${e.def ? `<p class="small">Standard: <b>${esc(e.def[0])} × ${esc(e.def[1])}</b>${e.def[2] ? ', Pause ' + e.def[2] + ' s' : ''}</p>` : ''}
+    ${e.def && !e.custom ? `<p class="small">Standard: <b>${esc(e.def[0])} × ${esc(e.def[1])}</b>${e.def[2] ? ', Pause ' + e.def[2] + ' s' : ''}</p>` : ''}
     <div class="card"><h3>Ausführung</h3><p>${esc(e.d) || '<span class="muted">–</span>'}</p></div>
     ${e.c && e.c.length ? `<div class="card"><h3>Darauf achten</h3><ul class="cue">${e.c.map(c => `<li>${esc(c)}</li>`).join('')}</ul></div>` : ''}
     ${e.e || e.h ? `<div class="card"><h3>Anpassen</h3>${e.e ? `<p>⬇️ <b>Leichter:</b> ${esc(e.e)}</p>` : ''}${e.h ? `<p>⬆️ <b>Schwerer:</b> ${esc(e.h)}</p>` : ''}</div>` : ''}
@@ -13790,6 +13790,20 @@ function setText(e, t, st) {
   return (st.r ? st.r + m.a.unit : '–') + (st.kg ? ' × ' + st.kg + ' kg' : '') + (st.pn !== undefined && st.pn !== '' ? ' · Schmerz ' + st.pn : '');
 }
 function isDistance(reps) { return /\d\s*(m|km)\b/i.test(String(reps)); }
+function distRange(reps) {
+  const m = /(\d+(?:[.,]\d+)?)(?:\s*[–-]\s*(\d+(?:[.,]\d+)?))?\s*(km|m)\b/i.exec(String(reps)); if (!m) return null;
+  const f = m[3].toLowerCase() === 'km' ? 1000 : 1, n = x => parseFloat(x.replace(',', '.')) * f;
+  const a = n(m[1]), b = m[2] ? n(m[2]) : a; return [Math.min(a, b), Math.max(a, b)];
+}
+function metersOf(list) { // list: [{sets, reps}]
+  let lo = 0, hi = 0, any = false;
+  list.forEach(x => { const r = distRange(x.reps); if (!r) return; any = true; lo += x.sets * r[0]; hi += x.sets * r[1]; });
+  return any ? [Math.round(lo), Math.round(hi)] : null;
+}
+function fmtM(v) { return v.toLocaleString('de-DE') + ' m'; }
+function fmtMR(r) { return r[0] === r[1] ? fmtM(r[1]) : r[0].toLocaleString('de-DE') + '–' + fmtM(r[1]); }
+function dayMeters(d) { return metersOf(d.i.map(it => ({ sets: +it.sets || 0, reps: it.reps }))); }
+
 function isTimed(reps) { return /\b(s|min|sek)\b/i.test(String(reps)); }
 function timedSeconds(reps) {
   const m = String(reps).match(/(\d+)(?:\s*[–-]\s*(\d+))?\s*(s|min)/i); if (!m) return 30;
@@ -13801,6 +13815,9 @@ function viewWorkout() {
   const done = w.items.reduce((a, i) => a + i.sets.filter(s => s.done).length, 0), total = w.items.reduce((a, i) => a + i.sets.length, 0);
   const v = V(`
     <div class="row" style="margin-top:4px"><div class="grow"><div class="progress"><i style="width:${total ? done / total * 100 : 0}%"></i></div></div><span class="small"><b>${done}/${total}</b> Sätze</span></div>
+    ${(() => { const mt = metersOf(w.items.map(it => ({ sets: it.sets.length, reps: it.target.reps }))); if (!mt) return '';
+      const md = metersOf(w.items.map(it => ({ sets: it.sets.filter(x => x.done).length, reps: it.target.reps })));
+      return `<p class="small" style="margin:6px 0 0">🏊 Umfang: <b>${md ? fmtMR(md) : '0 m'}</b> von ${fmtMR(mt)}</p>`; })()}
     ${S.plans.some(x => x.id === w.planId) && done < total ? '<button class="btn btn-block" id="toTimer" style="margin-top:8px">⏱ Mit Timer durchlaufen (Ansage & Signaltöne)</button>' : ''}
     ${w.deload ? '<div class="card tip small"><b>Deload-Woche:</b> Sätze sind halbiert. Bleib bei moderater Intensität – Erholung macht stark.</div>' : ''}
     ${w.items.map((it, i) => { const e = ex(it.ex); const t = it.target; const last = exerciseHistory(it.ex)[0]; const allDone = it.sets.every(s => s.done); const m = exMeasure(e, t);
