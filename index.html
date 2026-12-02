@@ -12730,7 +12730,8 @@ const CATS = {
   speed: { name: 'Schnelligkeit',  color: '#0284c7' },
   praev: { name: 'Prävention',     color: '#059669' },
   ausd:  { name: 'Ausdauer',       color: '#0891b2' },
-  mob:   { name: 'Beweglichkeit',  color: '#65a30d' }
+  mob:   { name: 'Beweglichkeit',  color: '#65a30d' },
+  wasser: { name: 'Wassertraining', color: '#2563eb' }
 };
 
 const LEVELS = {
@@ -13103,7 +13104,7 @@ const SAFETY_TIPS = [
 /* ================= Logo, Manifest & Installation ================= */
 const LOGO = window.AVG_LOGO || 'img/logo.png';
 const IS_WEB = /^https?:$/.test(location.protocol);
-const APP_VERSION = '1.7';
+const APP_VERSION = '1.8';
 let run = null, runInt = null, wakeLock = null;   // Timer-Zustand (Paket 4)
 const KA = { lock: null, dimT: null, dimmed: false };   // Bildschirm anlassen / abdunkeln
 let updateInfo = null;   // { version }, wenn auf der Webseite eine neuere Version liegt
@@ -13514,10 +13515,11 @@ function viewHome() {
 
 /* ================= Pläne ================= */
 function viewPlans() {
+  setTimeout(() => { const b = $('#pfImp'); if (b) b.onclick = importPlanFile; }, 0);
   setTitle('Trainingspläne', false);
   const act = S.activePlan && S.activePlan.id;
   V(`
-    <div class="btns"><a class="btn btn-dark" href="#edit-new">＋ Neuer Plan</a><a class="btn" href="#templates">Vorlagen</a><a class="btn" href="#scan">▣ Scannen</a></div>
+    <div class="btns"><a class="btn btn-dark" href="#edit-new">＋ Neuer Plan</a><a class="btn" href="#templates">Vorlagen</a><a class="btn" href="#scan">▣ Scannen</a><button class="btn" id="pfImp">📄 Datei</button></div>
     ${S.plans.length ? S.plans.map(p => `<a class="item" href="#plan-${p.id}">
         <div class="grow"><div class="t">${esc(p.name)} ${p.id === act ? '<span class="badge accent">aktiv</span>' : ''}</div>
         <div class="s">${p.days.length} ${p.days.length === 1 ? 'Einheit' : 'Einheiten'}${p.weeks ? ' · ' + p.weeks + ' Wochen' : ''} · ${p.src ? esc(p.src) : 'eigener Plan'}</div></div>
@@ -13531,6 +13533,8 @@ function viewTemplates() {
   const order = [S.profile.sport, '', ...Object.keys(SPORTS).filter(k => k !== S.profile.sport)];
   const sorted = TEMPLATES.slice().sort((a, b) => order.indexOf(a.sport) - order.indexOf(b.sport));
   const v = V(`<p class="muted small">Vorlagen sind Startpunkte – nach dem Hinzufügen kannst du alles anpassen.</p>
+    <div id="webTpl">${IS_WEB && !window.AVG_PREVIEW ? '<p class="tiny">Vorlagen der Lehrkraft werden geladen …</p>' : ''}</div>
+    <h2>Vorlagen der App</h2>
     ${sorted.map(t => `<div class="card"><div class="row"><div class="grow"><h3>${esc(t.name)}</h3></div>${sportBadge(t.sport)}</div>
       <p class="small muted">${esc(t.notes)}</p>
       <p class="tiny">${t.days.map(d => esc(d.n) + ' (' + d.i.length + ' Übungen)').join(' · ')}</p>
@@ -13539,6 +13543,7 @@ function viewTemplates() {
     const p = planFromTemplate(TEMPLATES.find(t => t.tid === b.dataset.t)); S.plans.unshift(p); save();
     toast('Plan hinzugefügt'); go('#plan-' + p.id);
   });
+  showWebTemplates();
 }
 
 function viewPlan(id) {
@@ -13552,7 +13557,7 @@ function viewPlan(id) {
     ${p.src ? `<p class="tiny">Quelle: ${esc(p.src)}</p>` : ''}
     <div class="btns">
       ${active ? '<button class="btn" id="deact">Nicht mehr aktiv</button>' : '<button class="btn btn-dark" id="act">Als aktiven Plan setzen</button>'}
-      <a class="btn" href="#share-${p.id}">▣ Per QR teilen</a>
+      <a class="btn" href="#share-${p.id}">▣ Per QR teilen</a><button class="btn" id="pfExp">📄 Als Datei</button>
     </div>
     ${p.days.map((d, di) => `<div class="card day">
       <div class="day-h"><h3 class="grow">${esc(d.n)}</h3><button class="btn btn-sm" data-timer-start="${di}">⏱ Timer</button><button class="btn btn-sm btn-primary" data-start="${di}">▶ Start</button></div>
@@ -13567,6 +13572,7 @@ function viewPlan(id) {
   $$('[data-timer-start]', v).forEach(b => b.onclick = () => timerSetup(p.id, +b.dataset.timerStart));
   if ($('#act', v)) $('#act', v).onclick = () => { S.activePlan = { id: p.id, start: today() }; save(); toast('Aktiver Plan gesetzt – Woche 1 beginnt heute'); route(); };
   if ($('#deact', v)) $('#deact', v).onclick = () => { S.activePlan = null; save(); route(); };
+  $('#pfExp', v).onclick = () => exportPlanFile(p);
   $('#dup', v).onclick = () => { const c = clone(p); c.id = uid(); c.name += ' (Kopie)'; c.src = ''; S.plans.unshift(c); save(); go('#plan-' + c.id); };
   $('#del', v).onclick = async () => {
     if (!await confirmBox(`„${p.name}“ wirklich löschen?`, 'Löschen', true)) return;
@@ -13759,7 +13765,7 @@ async function startWorkout(planId, dayIdx) {
   S.wip = { planId, dayIdx, title: d.n, start: Date.now(), deload: dl,
     items: d.i.map(it => {
       const h = exerciseHistory(it.ex)[0]; let n = parseInt(it.sets) || 1; if (dl) n = Math.max(1, Math.ceil(n / 2));
-      const repGuess = String(it.reps).match(/^\d+/) ? String(it.reps).match(/^\d+/)[0] : '';
+      const repGuess = isDistance(it.reps) ? '' : String(it.reps).match(/^\d+/) ? String(it.reps).match(/^\d+/)[0] : '';
       return { ex: it.ex, target: it, sets: Array.from({ length: n }, (_, k) => ({ r: h && h.sets[k] ? h.sets[k].r : repGuess, kg: h && h.sets[k] ? h.sets[k].kg || '' : '', pn: '', done: false })) };
     }) };
   save(); go('#workout');
@@ -13768,6 +13774,7 @@ async function startWorkout(planId, dayIdx) {
 function exMeasure(e, t) {
   const reps = String(t.reps || ''), name = String(e.n || ''), load = String(t.load || '');
   const isMin = /\bmin\b/i.test(reps), timed = isTimed(reps);
+  if (!timed && isDistance(reps)) return { a: { h: 'Zeit (Min:Sek)', ph: 'z. B. 1:25', unit: '', im: 'text' }, b: null };
   const side = /bein/i.test(reps) ? ' je Bein' : /arm/i.test(reps) ? ' je Arm' : /seite/i.test(reps) ? ' je Seite' : '';
   const a = timed ? { h: (isMin ? 'Minuten' : 'Sekunden') + side, ph: isMin ? 'min' : 's', unit: isMin ? ' min' : ' s' }
     : { h: side ? 'Wdh.' + side : 'Wiederholungen', ph: 'Anzahl', unit: '' };
@@ -13782,6 +13789,7 @@ function setText(e, t, st) {
   const m = exMeasure(e, t);
   return (st.r ? st.r + m.a.unit : '–') + (st.kg ? ' × ' + st.kg + ' kg' : '') + (st.pn !== undefined && st.pn !== '' ? ' · Schmerz ' + st.pn : '');
 }
+function isDistance(reps) { return /\d\s*(m|km)\b/i.test(String(reps)); }
 function isTimed(reps) { return /\b(s|min|sek)\b/i.test(String(reps)); }
 function timedSeconds(reps) {
   const m = String(reps).match(/(\d+)(?:\s*[–-]\s*(\d+))?\s*(s|min)/i); if (!m) return 30;
@@ -13803,7 +13811,7 @@ function viewWorkout() {
         ${isTimed(t.reps) ? `<button class="btn btn-sm" data-timer="${i}" style="margin-bottom:8px">⏱ ${fmtSec(timedSeconds(t.reps))} Timer</button>` : ''}
         <div class="sets ${m.b ? '' : 'one'}"><span class="h">Satz</span><span class="h">${m.a.h}</span>${m.b ? `<span class="h">${m.b.h}</span>` : ''}<span class="h" style="text-align:center">fertig</span>
           ${it.sets.map((s, k) => `<span class="small muted">${k + 1}</span>
-            <input inputmode="decimal" data-r="${i}.${k}" value="${esc(s.r)}" placeholder="${m.a.ph}" aria-label="${m.a.h} Satz ${k + 1}">
+            <input inputmode="${m.a.im || 'decimal'}" data-r="${i}.${k}" value="${esc(s.r)}" placeholder="${m.a.ph}" aria-label="${m.a.h} Satz ${k + 1}">
             ${m.b ? `<input inputmode="decimal" data-${m.b.key}="${i}.${k}" value="${esc(m.b.key === 'pn' ? (s.pn ?? '') : s.kg)}" placeholder="${m.b.ph}" aria-label="${m.b.h} Satz ${k + 1}">` : ''}
             <button class="chk ${s.done ? 'on' : ''}" data-done="${i}.${k}" aria-label="Satz ${k + 1} erledigt">✓</button>`).join('')}
         </div>
@@ -14404,6 +14412,9 @@ async function decodePayload(code) {
   const o = JSON.parse(json);
   if (o && o.k === 'report') return { report: sanitizeReport(o) };
   if (!o || o.k !== 'plans' || !Array.isArray(o.p)) throw new Error('Unbekannter Inhalt');
+  return sanitizePlans(o);
+}
+function sanitizePlans(o) {
   const str = (v, max) => String(v == null ? '' : v).slice(0, max);
   const int = (v, lo, hi) => Math.min(hi, Math.max(lo, parseInt(v) || 0));
   const xs = (Array.isArray(o.x) ? o.x : []).slice(0, 100).map(a => ({ oid: str(a[0], 40), n: str(a[1], 50) || 'Übung', cat: CATS[a[2]] ? a[2] : 'kraft', eq: str(a[3], 40), d: str(a[4], 500), c: str(a[5], 300).split('\n').filter(Boolean) }));
@@ -14415,7 +14426,11 @@ async function decodePayload(code) {
 async function handleCode(code) {
   let res; try { res = await decodePayload(code); } catch (e) { toast('Code konnte nicht gelesen werden (' + e.message + ').'); return; }
   if (res.report) return receiveReport(res.report);
+  showPlanImport(res, 'per QR empfangen');
+}
+function showPlanImport(res, srcLabel) {
   const { plans, xs } = res;
+  if (!plans.length) return toast('Keine Pläne gefunden.');
   openModal(`<h3>Trainingsplan empfangen 📥</h3>
     ${plans.map(p => `<div class="card"><div class="row"><b class="grow">${esc(p.name)}</b>${sportBadge(p.sport)}</div>
       <p class="small muted">${p.days.length} Einheiten · ${p.days.reduce((a, d) => a + d.i.length, 0)} Übungen${p.weeks ? ' · ' + p.weeks + ' Wochen' : ''}</p>
@@ -14429,7 +14444,7 @@ async function handleCode(code) {
       xs.forEach(x => { const same = S.customEx.find(c => c.n === x.n && c.d === x.d);
         if (same) idMap[x.oid] = same.id; else { const nid = 'c_' + uid(); idMap[x.oid] = nid; S.customEx.push({ id: nid, n: x.n, cat: x.cat, eq: x.eq, d: x.d, c: x.c, sp: '', custom: true, def: [3, '10', 60] }); } });
       const added = plans.map(p => { p.days.forEach(d => { d.i = d.i.map(i => ({ ...i, ex: EXMAP[i.ex] ? i.ex : (idMap[i.ex] || i.ex) })).filter(i => EXMAP[i.ex] || S.customEx.some(c => c.id === i.ex)); });
-        return { ...p, id: uid(), src: 'per QR empfangen am ' + new Date().toLocaleDateString('de-DE'), created: today() }; });
+        return { ...p, id: uid(), src: srcLabel + ' am ' + new Date().toLocaleDateString('de-DE'), created: today() }; });
       S.plans.unshift(...added);
       if ($('#impAct', sh).checked) S.activePlan = { id: added[0].id, start: today() };
       save(); closeModal(); toast(added.length === 1 ? 'Plan importiert ✓' : added.length + ' Pläne importiert ✓'); go('#plan-' + added[0].id);
@@ -14845,7 +14860,7 @@ function beginStep() {
 }
 function nextStep() {
   const st = curStep(); if (!st) return;
-  if (st.type === 'work' || st.type === 'manual') { const s0 = S.wip.items[st.idx].sets[st.set]; if (s0) { s0.done = true; if (!s0.r) s0.r = String(st.type === 'work' ? st.sec : (String(S.wip.items[st.idx].target.reps).match(/\d+/) || [''])[0]); } save(); }
+  if (st.type === 'work' || st.type === 'manual') { const s0 = S.wip.items[st.idx].sets[st.set]; if (s0) { s0.done = true; if (!s0.r && !isDistance(S.wip.items[st.idx].target.reps)) s0.r = String(st.type === 'work' ? st.sec : (String(S.wip.items[st.idx].target.reps).match(/\d+/) || [''])[0]); } save(); }
   run.i++; beginStep();
 }
 function tickRun() {
@@ -14917,6 +14932,78 @@ function exportKader() {
     const pains = r.d.map(x => x.pain).concat(r.cp.flatMap(c => c.h.map(h => h.v)));
     return [a.who, SPORTS[a.sp] ? SPORTS[a.sp].name : '', r.from, r.to, AMPEL[e.lvl].t, e.reasons.join(', '), tr.length, tr.reduce((x, y) => x + y.dur, 0), tr.reduce((x, y) => x + y.dur * y.rpe, 0), sl.length ? Math.round(avg(sl) * 10) / 10 : '', en.length ? Math.round(avg(en) * 10) / 10 : '', pains.length ? Math.max(...pains) : '', r.cp.filter(c => !c.healed).map(c => c.name).join(', ')]; });
   shareOrDownload(`kader-${today()}.csv`, csv([head, ...rows]), 'text/csv');
+}
+
+/* ================= Plan-Dateien (JSON) & Vorlagen von der Webseite ================= */
+/* Lesbares Austauschformat, z. B. aus einem Claude-Projekt:
+   { "format": "avg-plan", "version": 1, "plans": [ { "name", "sport": "s|f|h|t|", "weeks", "deload", "notes",
+     "days": [ { "name", "exercises": [ { "id" | "name", "sets", "reps", "rest", "load", "note", "category", "equipment", "description", "cues": [] } ] } ] } ] } */
+function planToFile(plans) {
+  return { format: 'avg-plan', version: 1, app: 'AVG Leistungsteam ' + APP_VERSION, created: today(),
+    plans: plans.map(p => ({ name: p.name, sport: p.sport || '', weeks: p.weeks || 0, deload: p.dl || 0, notes: p.notes || '',
+      days: p.days.map(d => ({ name: d.n, exercises: d.i.map(i => { const e = ex(i.ex); const o = {};
+        if (EXMAP[i.ex]) o.id = i.ex; else { o.name = e.n; o.category = e.cat; if (e.eq) o.equipment = e.eq; if (e.d) o.description = e.d; if (e.c && e.c.length) o.cues = e.c; }
+        o.sets = i.sets; o.reps = i.reps; o.rest = i.rest; if (i.load) o.load = i.load; if (i.note) o.note = i.note; return o; }) })) })) };
+}
+function fileToPlans(obj) {
+  if (typeof obj === 'string') { const t = obj.trim(); obj = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); }
+  const list = Array.isArray(obj) ? obj : Array.isArray(obj.plans) ? obj.plans : obj.days ? [obj] : null;
+  if (!list) throw new Error('Kein Plan im AVG-Format gefunden');
+  const byName = {}; EXERCISES.forEach(e => { byName[e.n.toLowerCase()] = e.id; });
+  const x = [], xKey = {};
+  const exRef = e => {
+    if (e.id && EXMAP[e.id]) return e.id;
+    const n = String(e.name || e.id || 'Übung').trim();
+    if (byName[n.toLowerCase()] && !e.description) return byName[n.toLowerCase()];
+    const k = n.toLowerCase() + '|' + (e.description || ''); if (xKey[k]) return xKey[k];
+    const oid = 'f' + x.length; xKey[k] = oid;
+    x.push([oid, n, CATS[e.category] ? e.category : 'kraft', e.equipment || '', e.description || '', (Array.isArray(e.cues) ? e.cues : []).join('\n')]);
+    return oid;
+  };
+  const p = list.map(pl => [pl.name, pl.sport || '', pl.weeks || 0, pl.deload || pl.dl || 0, pl.notes || '',
+    (pl.days || []).map(d => [d.name || d.n, (d.exercises || d.i || []).map(e => [exRef(e), e.sets || 1, String(e.reps == null ? '' : e.reps), e.rest || 0, e.load || '', e.note || ''])])]);
+  return sanitizePlans({ k: 'plans', x, p });
+}
+function importPlanFile() {
+  openModal(`<h3>📄 Plan-Datei importieren</h3>
+    <p class="small muted">Für Pläne im AVG-Format (.json), z. B. aus dem Claude-Projekt oder von einer anderen Lehrkraft exportiert.</p>
+    <label class="btn btn-dark btn-block" for="pfFile">Datei auswählen</label><input type="file" id="pfFile" accept=".json,.txt,application/json,text/plain" hidden>
+    <details class="card small"><summary><b>Oder Text einfügen</b></summary><textarea id="pfText" placeholder='{ "format": "avg-plan", ... }' style="margin-top:8px;min-height:140px"></textarea>
+      <button class="btn btn-sm btn-dark" id="pfGo" style="margin-top:6px">Importieren</button></details>
+    <button class="btn btn-block" id="pfX">Abbrechen</button>`, sh => {
+    const go2 = txt => { let res; try { res = fileToPlans(txt); } catch (e) { return toast('Datei nicht lesbar – ist es eine Plan-Datei im AVG-Format? (' + e.message + ')'); } showPlanImport(res, 'aus Datei importiert'); };
+    $('#pfFile', sh).onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => go2(r.result); r.readAsText(f); };
+    $('#pfGo', sh).onclick = () => { const t = $('#pfText', sh).value.trim(); if (t) go2(t); };
+    $('#pfX', sh).onclick = closeModal;
+  });
+}
+function fileSlug(name) {
+  const map = { 'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'ß': 'ss' };
+  const s1 = String(name).toLowerCase().split('').map(c => map[c] || c).join('');
+  const s2 = s1.split(/[^a-z0-9]+/).filter(Boolean).join('-');
+  return s2 || 'plan';
+}
+function exportPlanFile(p) { shareOrDownload(fileSlug(p.name) + '.json', JSON.stringify(planToFile([p]), null, 2), 'application/json'); }
+let webTpl = null;   // Vorlagen der Lehrkraft aus vorlagen.json (Webseite)
+async function loadWebTemplates() {
+  if (!IS_WEB || window.AVG_PREVIEW) return null;
+  try {
+    const r = await fetch(pageUrl().replace(/[^/]*$/, '') + 'vorlagen.json?t=' + Date.now(), { cache: 'no-cache' });
+    if (!r.ok) { webTpl = { plans: [], xs: [] }; return webTpl; }
+    webTpl = fileToPlans(await r.text());
+  } catch (e) { webTpl = webTpl || { plans: [], xs: [], err: true }; }
+  return webTpl;
+}
+function showWebTemplates() {
+  const token = location.hash;
+  loadWebTemplates().then(w => {
+    const box = $('#webTpl'); if (!box || location.hash !== token) return;
+    if (!w || !w.plans.length) { box.innerHTML = w && w.err ? '<p class="tiny">Vorlagen der Lehrkraft gerade nicht erreichbar (offline?).</p>' : ''; return; }
+    box.innerHTML = '<h2>Vorlagen der Lehrkraft</h2>' + w.plans.map((t, k) => `<div class="card"><div class="row"><div class="grow"><h3>${esc(t.name)}</h3></div>${sportBadge(t.sport)}</div>
+      ${t.notes ? `<p class="small muted">${esc(t.notes)}</p>` : ''}<p class="tiny">${t.days.map(d => esc(d.n) + ' (' + d.i.length + ' Übungen)').join(' · ')}</p>
+      <button class="btn btn-sm btn-dark" data-wt="${k}">＋ Hinzufügen</button></div>`).join('');
+    $$('[data-wt]', box).forEach(b => b.onclick = () => showPlanImport({ plans: [clone(w.plans[+b.dataset.wt])], xs: w.xs }, 'Vorlage der Lehrkraft'));
+  });
 }
 
 /* ================= Update ================= */
