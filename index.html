@@ -13103,7 +13103,7 @@ const SAFETY_TIPS = [
 /* ================= Logo, Manifest & Installation ================= */
 const LOGO = window.AVG_LOGO || 'img/logo.png';
 const IS_WEB = /^https?:$/.test(location.protocol);
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7';
 let run = null, runInt = null, wakeLock = null;   // Timer-Zustand (Paket 4)
 const KA = { lock: null, dimT: null, dimmed: false };   // Bildschirm anlassen / abdunkeln
 let updateInfo = null;   // { version }, wenn auf der Webseite eine neuere Version liegt
@@ -13772,7 +13772,9 @@ function exMeasure(e, t) {
   const a = timed ? { h: (isMin ? 'Minuten' : 'Sekunden') + side, ph: isMin ? 'min' : 's', unit: isMin ? ' min' : ' s' }
     : { h: side ? 'Wdh.' + side : 'Wiederholungen', ph: 'Anzahl', unit: '' };
   if (/schmerz/i.test(name)) return { a, b: { key: 'pn', h: 'Schmerz 0–10', ph: '0–10', max: 10 } };
-  const weighted = /hantel|kettlebell|gewicht|rucksack|medizinball|zusatzlast/i.test(String(e.eq || '') + ' ' + load) || /\bkg\b/i.test(load);
+  /* Gewicht-Spalte: freie Gewichte, Zusatzlast und Kraftgeräte (Maschinen, Pressen, Zugapparate) – Name, Material oder Intensität */
+  const wtxt = String(e.eq || '') + ' ' + name + ' ' + load;
+  const weighted = (/hantel|kettlebell|gewicht|rucksack|medizinball|zusatzlast|maschine|presse|latzug|kabelzug|seilzug|zugturm|kraftstation|kraftgerät|multipresse|smith/i.test(wtxt) && !/ergometer|eigengewicht|körpergewicht/i.test(String(e.eq || '') + ' ' + name)) || /\bkg\b/i.test(load);
   if (weighted) return { a, b: { key: 'kg', h: /medizinball/i.test(String(e.eq || '')) ? 'Ball (kg)' : 'Gewicht (kg)', ph: 'kg', max: 300 } };
   return { a, b: null };
 }
