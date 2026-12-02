@@ -13104,7 +13104,7 @@ const SAFETY_TIPS = [
 /* ================= Logo, Manifest & Installation ================= */
 const LOGO = window.AVG_LOGO || 'img/logo.png';
 const IS_WEB = /^https?:$/.test(location.protocol);
-const APP_VERSION = '2.0';
+const APP_VERSION = '2.1';
 let run = null, runInt = null, wakeLock = null;   // Timer-Zustand (Paket 4)
 const KA = { lock: null, dimT: null, dimmed: false };   // Bildschirm anlassen / abdunkeln
 let updateInfo = null;   // { version }, wenn auf der Webseite eine neuere Version liegt
@@ -14435,11 +14435,11 @@ async function decodePayload(code) {
   if (!o || o.k !== 'plans' || !Array.isArray(o.p)) throw new Error('Unbekannter Inhalt');
   return sanitizePlans(o);
 }
-function sanitizePlans(o) {
+function sanitizePlans(o, big) {   // big: Plan-Dateien/Archiv (mehr Pläne und Übungen als per QR)
   const str = (v, max) => String(v == null ? '' : v).slice(0, max);
   const int = (v, lo, hi) => Math.min(hi, Math.max(lo, parseInt(v) || 0));
-  const xs = (Array.isArray(o.x) ? o.x : []).slice(0, 100).map(a => ({ oid: str(a[0], 40), n: str(a[1], 50) || 'Übung', cat: CATS[a[2]] ? a[2] : 'kraft', eq: str(a[3], 40), d: str(a[4], 500), c: str(a[5], 300).split('\n').filter(Boolean) }));
-  const plans = o.p.slice(0, 30).map(a => ({ name: str(a[0], 60) || 'Plan', sport: SPORTS[a[1]] ? a[1] : '', weeks: int(a[2], 0, 52), dl: int(a[3], 0, 12), notes: str(a[4], 600),
+  const xs = (Array.isArray(o.x) ? o.x : []).slice(0, big ? 5000 : 100).map(a => ({ oid: str(a[0], 40), n: str(a[1], 50) || 'Übung', cat: CATS[a[2]] ? a[2] : 'kraft', eq: str(a[3], 40), d: str(a[4], 500), c: str(a[5], 300).split('\n').filter(Boolean) }));
+  const plans = o.p.slice(0, big ? 500 : 30).map(a => ({ name: str(a[0], 60) || 'Plan', sport: SPORTS[a[1]] ? a[1] : '', weeks: int(a[2], 0, 52), dl: int(a[3], 0, 12), notes: str(a[4], 600),
     days: (Array.isArray(a[5]) ? a[5] : []).slice(0, 14).map(d => ({ n: str(d[0], 40) || 'Einheit', i: (Array.isArray(d[1]) ? d[1] : []).slice(0, 40).map(i => ({
       ex: str(i[0], 40), sets: int(i[1], 1, 20), reps: str(i[2], 24), rest: int(i[3], 0, 600), load: str(i[4], 30), note: str(i[5], 80) })) })) }));
   return { plans, xs };
@@ -14450,7 +14450,9 @@ async function handleCode(code) {
   showPlanImport(res, 'per QR empfangen');
 }
 function showPlanImport(res, srcLabel) {
-  const { plans, xs } = res;
+  const { plans } = res;
+  const used = new Set(plans.flatMap(p => p.days.flatMap(d => d.i.map(i => i.ex))));
+  const xs = (res.xs || []).filter(x => used.has(x.oid));   // nur Übungen der gewählten Pläne
   if (!plans.length) return toast('Keine Pläne gefunden.');
   openModal(`<h3>Trainingsplan empfangen 📥</h3>
     ${plans.map(p => `<div class="card"><div class="row"><b class="grow">${esc(p.name)}</b>${sportBadge(p.sport)}</div>
@@ -14983,7 +14985,7 @@ function fileToPlans(obj) {
   };
   const p = list.map(pl => [pl.name, pl.sport || '', pl.weeks || 0, pl.deload || pl.dl || 0, pl.notes || '',
     (pl.days || []).map(d => [d.name || d.n, (d.exercises || d.i || []).map(e => [exRef(e), e.sets || 1, String(e.reps == null ? '' : e.reps), e.rest || 0, e.load || '', e.note || ''])])]);
-  return sanitizePlans({ k: 'plans', x, p });
+  return sanitizePlans({ k: 'plans', x, p }, true);
 }
 function importPlanFile() {
   openModal(`<h3>📄 Plan-Datei importieren</h3>
@@ -15065,7 +15067,10 @@ async function archLoad(code, force) {
     try {
       const r = await fetch(archBase() + enc(L.dir) + '/' + enc(f) + '?t=' + Date.now(), { cache: 'no-cache' }); if (!r.ok) throw new Error(r.status);
       const w = fileToPlans(await r.text()); const parts = f.split('/');
-      return { group: parts.slice(0, -1).join(' / '), file: parts[parts.length - 1], plans: w.plans, xs: w.xs };
+      const fileName = parts[parts.length - 1];
+      // Sammeldatei (mehrere Pläne) ohne Unterordner: Dateiname dient als Themen-Überschrift
+      const group = parts.slice(0, -1).join(' / ') || (w.plans.length > 1 ? fileName.replace(/\.json$/i, '') : '');
+      return { group, file: fileName, plans: w.plans, xs: w.xs };
     } catch (e) { return { file: f, bad: true }; }
   }));
   const items = res.filter(x => !x.bad && x.plans.length).sort((a, b) => (a.group || '').localeCompare(b.group || '', 'de') || a.file.localeCompare(b.file, 'de', { numeric: true }));
